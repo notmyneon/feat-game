@@ -1,0 +1,43 @@
+name: Import album data
+on:
+  workflow_dispatch:
+    inputs:
+      artist:
+        description: Artist name
+        default: Travis Scott
+        required: true
+      album:
+        description: Album title (blank imports up to 8 studio albums)
+        default: UTOPIA
+        required: false
+      release_id:
+        description: Optional exact MusicBrainz release ID (overrides album search)
+        required: false
+      kworb_url:
+        description: Optional Kworb artist songs URL
+        required: false
+permissions:
+  contents: read
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: python -m unittest -v
+      - name: Import
+        env:
+          ARTIST: ${{ inputs.artist }}
+          ALBUM: ${{ inputs.album }}
+          RELEASE_ID: ${{ inputs.release_id }}
+          KWORB_URL: ${{ inputs.kworb_url }}
+          CONTACT: https://github.com/${{ github.repository }}
+        run: python importer.py --artist "$ARTIST" --album "$ALBUM" --release-id "$RELEASE_ID" --kworb-url "$KWORB_URL" --contact "$CONTACT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: album-import
+          path: output/
