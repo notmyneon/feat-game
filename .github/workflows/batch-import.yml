@@ -1,0 +1,70 @@
+name: Batch album import
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/batch-import.yml'
+  workflow_dispatch:
+    inputs:
+      artists:
+        description: 'Artist names separated by commas'
+        required: true
+        default: Kendrick Lamar
+permissions:
+  contents: read
+concurrency:
+  group: feat-batch-import
+  cancel-in-progress: false
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: python -m unittest -v
+      - name: Import and combine drafts
+        env:
+          ARTISTS: ${{ inputs.artists || 'Kendrick Lamar' }}
+          CONTACT: https://github.com/${{ github.repository }}
+        run: |
+          python - <<'PY'
+          import csv, json, os, subprocess, sys, time
+          from pathlib import Path
+          artists = list(dict.fromkeys(a.strip() for a in os.environ['ARTISTS'].split(',') if a.strip()))
+          if not 1 <= len(artists) <= 5:
+              raise SystemExit('Enter one to five artist names.')
+          out = Path('batch-output')
+          out.mkdir(exist_ok=True)
+          albums, failures, review = {}, [], []
+          for i, artist in enumerate(artists):
+              if i:
+                  time.sleep(5)
+              dest = out / 'raw' / str(i)
+              result = subprocess.run([sys.executable, 'importer.py', '--artist', artist, '--contact', os.environ['CONTACT'], '--out', str(dest)], check=False)
+              if result.returncode:
+                  failures.append({'artist': artist, 'exit_code': result.returncode})
+                  continue
+              for album in json.loads((dest / 'albums.json').read_text(encoding='utf-8')):
+                  albums[album['release_id']] = album
+              with (dest / 'review.csv').open(encoding='utf-8-sig', newline='') as f:
+                  review.extend(csv.DictReader(f))
+          (out / 'albums.json').write_text(json.dumps(list(albums.values()), ensure_ascii=False, indent=2), encoding='utf-8')
+          (out / 'summary.json').write_text(json.dumps({'artists': artists, 'albums': len(albums), 'failures': failures, 'approval': 'All imports remain drafts'}, ensure_ascii=False, indent=2), encoding='utf-8')
+          with (out / 'review.csv').open('w', encoding='utf-8-sig', newline='') as f:
+              writer = csv.DictWriter(f, fieldnames=['Album','Track','Candidate features','Streams','Match','Spotify URL','Credits source'])
+              writer.writeheader()
+              writer.writerows(review)
+          print(f'Imported {len(albums)} draft albums; {len(failures)} artist failures', flush=True)
+          if failures or not albums:
+              sys.exit(1)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: batch-album-import
+          path: batch-output/
+          if-no-files-found: warn
